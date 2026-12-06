@@ -10,7 +10,7 @@ from fos_complaints import collect, dataset, parse as P
 FIX = Path(__file__).parent / "fixtures"
 
 DECISION = """DRN-1234567
-complaint
+The complaint
 Mr A complains that Example Bank Plc won't refund payments he made to a scam.
 What happened
 In 2024 Mr A was contacted by someone who said they worked for his bank's fraud team.
@@ -19,7 +19,9 @@ Our investigator thought the bank should have stopped the second payment. The ba
 DRN-1234567
 2
 What I've decided - and why
-I've considered all the available evidence. I think the bank should have intervened.
+I've considered all the available evidence. I think the bank should have intervened, so I uphold this
+complaint.
+I've also thought about the second payment.
 Putting things right
 Example Bank should refund the second payment with interest.
 My final decision
@@ -75,6 +77,12 @@ def test_sections_split_and_page_headers_removed():
     assert d.sections["complaint"].startswith("Mr A complains")
 
 
+def test_wrapped_word_is_not_a_heading():
+    d = P.split_sections(DECISION)
+    assert "second payment" in d.sections["findings"]
+    assert "considered" not in d.sections["complaint"]
+
+
 def test_leakage_sentences_removed():
     out = P.parse(DECISION)
     t = out["model_text"]
@@ -91,11 +99,28 @@ def test_background_cut_at_provisional_decision():
     assert out["has_provisional"]
 
 
+def test_case_history_after_investigator_is_cut():
+    txt = DECISION.replace("The bank disagreed.", "They thought the bank should refund the money. The bank disagreed.")
+    out = P.parse(txt)["model_text"]
+    assert "They thought" not in out and "disagreed" not in out and "didn't intervene" in out
+
+
+def test_firm_names_unified():
+    s = pd.Series(["NATIONAL WESTMINSTER BANK PUBLIC LIMITED COMPANY", "National Westminster Bank Plc",
+                   "National Westminster Bank Plc", "Monzo Bank Limited"])
+    f = dataset.firm_name(s)
+    assert f.iloc[0] == f.iloc[1] == "National Westminster Bank Plc" and f.iloc[3] == "Monzo Bank Ltd"
+
+
 def test_outcome_from_final_section():
     assert P.parse(DECISION)["text_outcome"] == "upheld"
     assert P.parse(PROVISIONAL)["text_outcome"] == "not upheld"
     assert P.outcome_from_text("I uphold this complaint in part.") == "partly upheld"
     assert P.outcome_from_text("I do not uphold Mrs B's complaint.") == "not upheld"
+    assert P.outcome_from_text("I'm unable to uphold the complaint.") == "not upheld"
+    assert P.outcome_from_text("it is my final decision that the complaint is not upheld.") == "not upheld"
+    assert P.outcome_from_text("I've decided not to uphold Mr D's complaint.") == "not upheld"
+    assert P.outcome_from_text("I don't intend to uphold this complaint.") == "not upheld"
     assert P.outcome_from_text("") is None
 
 

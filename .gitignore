@@ -6,3 +6,5 @@ __pycache__/
 .DS_Store
 # collected decision text and PDFs are rebuilt by scripts/collect.py
 data/raw/
+# rebuilt by python -m fos_complaints.dataset (about 60 MB)
+data/processed/

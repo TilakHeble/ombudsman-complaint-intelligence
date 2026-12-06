@@ -40,6 +40,9 @@ LEAK_PATTERNS = [
     r"\bit (was|wasn't|was not) fair\b", r"\bshould (pay|refund|reimburse|compensate|put things right)\b",
 ]
 _LEAK = re.compile("|".join(LEAK_PATTERNS), re.I)
+_HISTORY = re.compile(r"\binvestigator|\badjudicator|\bprovisional|\bombudsman\b|\b(passed|referred|brought)"
+                      r" (it |the complaint |his complaint |her complaint |their complaint )?to (me|us|this service"
+                      r"|our service)", re.I)
 _SENT = re.compile(r"(?<=[.!?])\s+(?=[A-Z“\"'(])")
 
 
@@ -68,8 +71,10 @@ def normalise(text: str) -> str:
 
 
 def heading_of(line: str) -> str | None:
-    s = line.strip().rstrip(".")
-    if not s or len(s) > 90:
+    """Canonical section for a heading line, else None. Headings start with a capital letter and do not end
+    with sentence punctuation, which rules out wrapped words such as "...uphold this / complaint." """
+    s = line.strip()
+    if not s or len(s) > 90 or not s[0].isupper() or s[-1] in ".,;":
         return None
     for k, rx in _HEAD_RE:
         if rx.match(s):
@@ -85,6 +90,10 @@ def split_sections(text: str) -> Decision:
     buf: dict[str, list[str]] = {}
     for ln in normalise(text).split("\n"):
         h = heading_of(ln)
+        # the template never goes back to the complaint or the facts once the reasoning has started
+        if h in ("complaint", "background") and any(k in d.order for k in ("findings", "final", "provisional",
+                                                                           "responses")):
+            h = None
         if h:
             cur = h
             if h not in d.order:
@@ -123,15 +132,17 @@ def sentences(text: str) -> list[str]:
 def clean_input(complaint: str, background: str) -> tuple[str, int, int]:
     """Leakage-safe model input: the complaint and the facts, without outcome-revealing sentences.
 
-    The background is cut at the first mention of a provisional decision (what follows usually quotes the
-    ombudsman's provisional findings). Returns (text, n_sentences_kept, n_sentences_dropped)."""
-    bg = background
-    m = re.search(r"provisional", bg, re.I)
-    if m:
-        cut = bg.rfind(".", 0, m.start())
-        bg = bg[: cut + 1] if cut > 0 else ""
-    kept, dropped = [], 0
-    for s in sentences(complaint) + sentences(bg):
+    "What happened" sets out the facts first and ends with the case's history at the Ombudsman: the investigator's
+    view, who disagreed, any provisional decision. That history reveals the outcome, often in sentences that do not
+    name it ("They thought the bank should refund..."), so the background is cut at the first sentence that
+    mentions the investigator, an adjudicator, a provisional decision or the ombudsman, and every later sentence
+    is dropped. Remaining outcome-revealing sentences are then removed one by one.
+    Returns (text, n_sentences_kept, n_sentences_dropped)."""
+    bg_sents = sentences(background)
+    cut = next((i for i, s in enumerate(bg_sents) if _HISTORY.search(s)), len(bg_sents))
+    dropped = len(bg_sents) - cut
+    kept = []
+    for s in sentences(complaint) + bg_sents[:cut]:
         if _LEAK.search(s):
             dropped += 1
         else:
@@ -139,8 +150,9 @@ def clean_input(complaint: str, background: str) -> tuple[str, int, int]:
     return " ".join(kept), len(kept), dropped
 
 
-_NOT = re.compile(r"\b(?:do not|don't|dont|will not|won't|cannot|can't|am not|'m not)\s+(?:going to\s+)?"
-                  r"uphold|\bnot uphold", re.I)
+_NOT = re.compile(r"\b(?:not|don't|dont|do not|won't|will not|cannot|can't|unable|decline|no reason)\b"
+                  r"(?:\s+[\w']+){0,3}?\s+uphold|\bdon't I uphold\b|\b(?:is|are|was|be)\s+not\s+upheld|"
+                  r"\bnot (?:be )?upholding\b", re.I)
 _PART = re.compile(r"uphold[^.]{0,80}\b(in part|partly|partially)\b|\bpartly uphold", re.I)
 _UP = re.compile(r"\b(?:I|I'm|I am|I've|I have)\s+(?:\w+\s+){0,3}uphold|\bupheld\b|\buphold (?:this|the|"
                  r"mr|mrs|ms|miss|mx|dr|their|his|her)\b", re.I)

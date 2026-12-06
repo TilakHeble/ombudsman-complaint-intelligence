@@ -1,0 +1,4 @@
+input,valid ROC AUC
+full decision,0.976
+"complaint + facts, unfiltered",0.876
+leakage-safe input,0.655
