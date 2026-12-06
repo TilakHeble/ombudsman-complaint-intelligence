@@ -1,0 +1,10 @@
+[project]
+name = "ombudsman-complaint-intelligence"
+version = "0.1.0"
+description = "Predicting Financial Ombudsman complaint outcomes from complaint text with transformers"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+filterwarnings = ["ignore::RuntimeWarning", "ignore::UserWarning", "ignore::FutureWarning"]

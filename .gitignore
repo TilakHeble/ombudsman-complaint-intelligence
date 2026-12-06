@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.pytest_cache/
+.venv/
+.DS_Store
+# collected decision text and PDFs are rebuilt by scripts/collect.py
+data/raw/
