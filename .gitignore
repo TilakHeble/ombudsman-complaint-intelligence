@@ -8,3 +8,7 @@ __pycache__/
 data/raw/
 # rebuilt by python -m fos_complaints.dataset (about 60 MB)
 data/processed/
+# pre-trained encoders, downloaded separately (see README)
+/models/
+# fine-tuned weights (about 90 MB): rebuilt by python -m fos_complaints.transformer finetune
+outputs/models/ft_*/

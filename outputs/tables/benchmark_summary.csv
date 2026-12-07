@@ -1,0 +1,10 @@
+model,valid AUC,test AUC,test PR AUC,upheld in top 10%,Brier,mean prediction
+Base rate,0.5,0.524,0.231,0.248,0.169,0.229
+MiniLM-L6 frozen embeddings (all chunks),0.573,0.589,0.3,0.372,0.168,0.237
+MiniLM-L6 frozen embeddings (first 256 tokens),0.576,0.594,0.296,0.341,0.172,0.236
+Intake facts (logistic),0.578,0.595,0.281,0.328,0.167,0.228
+MiniLM-L6 frozen embeddings (head + tail),0.591,0.579,0.291,0.348,0.174,0.239
+MiniLM-L6 fine-tuned,0.594,0.624,0.313,0.386,0.18,0.219
+Ensemble: TF-IDF + fine-tuned MiniLM,0.626,0.64,0.344,0.407,0.165,0.208
+TF-IDF + facts (logistic),0.652,0.634,0.343,0.445,0.169,0.217
+TF-IDF (logistic),0.656,0.642,0.353,0.421,0.161,0.216

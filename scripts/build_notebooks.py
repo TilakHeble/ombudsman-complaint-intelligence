@@ -214,6 +214,165 @@ recalibration for the falling uphold rate.
 ]
 
 
+# ----------------------------------------------------------------------------- 02
+N02 = [
+    md("""
+# 02. Models: predicting the outcome from the complaint text
+
+**Task.** From what is known when a complaint arrives (the customer's complaint and the facts, leakage-safe, plus
+the product, firm and who is complaining), predict whether the Ombudsman will uphold it.
+
+**Design.** Train on 2022-2024, choose settings on January-June 2025, score once on July 2025 to September 2026.
+Every model is compared on the same test period, before and after recalibration for the falling uphold rate.
+
+| Model | What it sees |
+|---|---|
+| base rate | nothing (the 2022-2024 uphold rate) |
+| intake facts | product, complainant type, firm, root-cause theme, representative, vulnerability cues, length |
+| TF-IDF | words and two-word phrases of the complaint text, logistic regression |
+| TF-IDF + facts | both |
+| MiniLM embeddings | frozen sentence-transformer vectors of the text, logistic regression |
+| MiniLM fine-tuned | the transformer trained end to end on uphold / not upheld |
+| ensemble | average of the TF-IDF and fine-tuned transformer logits (nothing fitted) |
+
+The transformer is `all-MiniLM-L6-v2` (22M parameters), small enough to fine-tune on a laptop CPU. Inputs are cut to
+256 tokens; for the frozen embeddings three ways of handling longer complaints are compared (first 256 tokens, first
+128 + last 126 tokens, and the average over all 256-token chunks).
+"""),
+    SETUP,
+    code("""
+from fos_complaints import modeling as M
+from fos_complaints.experiments import benchmark
+NAMES = {"ensemble_tfidf_ft": "Ensemble: TF-IDF + fine-tuned MiniLM", "base_rate": "Base rate", "intake_facts": "Intake facts (logistic)", "tfidf": "TF-IDF (logistic)",
+         "tfidf_facts": "TF-IDF + facts (logistic)"}
+def nice(m):
+    if m in NAMES: return NAMES[m]
+    if m.startswith("emb_"):
+        mode = {"head": "first 256 tokens", "tail": "head + tail", "chunks": "all chunks"}[m.rsplit("_", 1)[1]]
+        return "MiniLM-" + m.split("MiniLM-")[1].split("-")[0] + " frozen embeddings (" + mode + ")"
+    if m.startswith("ft_"): return "MiniLM-" + m.split("MiniLM-")[1].split("-")[0] + " fine-tuned"
+    return m
+b = benchmark()
+b["model"] = b.model.map(nice)
+preds = pd.read_parquet(T / "predictions.parquet")
+"""),
+    md("## 1. Benchmark"),
+    code("""
+cols = ["roc_auc", "pr_auc", "upheld_top10", "brier", "mean_pred"]
+val = b[(b.split == "valid")].set_index("model")[["roc_auc"]].rename(columns={"roc_auc": "valid AUC"})
+tst = b[(b.split == "test") & (b.calibration == "prior shift (last 3 months)")].set_index("model")[cols]
+tst.columns = ["test AUC", "test PR AUC", "upheld in top 10%", "Brier", "mean prediction"]
+bench = val.join(tst).sort_values("valid AUC")
+bench.round(3).to_csv(T / "benchmark_summary.csv")
+print(f"test uphold rate {preds[preds.split == 'test'].upheld.mean():.1%}")
+bench.style.format("{:.3f}")
+"""),
+    code("""
+ax = bench[["valid AUC", "test AUC"]].plot.barh(figsize=(9, 0.45 * len(bench) + 1.5))
+ax.set_xlim(0.45, max(0.75, bench["valid AUC"].max() + 0.03)); ax.axvline(0.5, color="k", lw=0.8)
+ax.set_xlabel("ROC AUC"); plt.title("Same models, H1 2025 (valid) and Jul 2025-Sep 2026 (test)")
+plt.tight_layout(); plt.savefig(FIG / "benchmark.png", dpi=120); plt.show()
+"""),
+    md("## 2. Recalibration for a falling uphold rate"),
+    code("""
+best = bench["valid AUC"].idxmax()
+col = {nice(c): c for c in preds.columns}[best]
+print("best model on validation:", best)
+cal = b[(b.model == best) & (b.split == "test")].set_index("calibration")[["roc_auc", "brier", "log_loss", "mean_pred"]]
+cal.round(4)
+"""),
+    code("""
+te = preds[preds.split == "test"]; va = preds[preds.split == "valid"]
+pop = pd.read_csv(T / "population_by_month.csv")
+base_tr = preds[preds.split == "train"].upheld.mean()
+versions = {"raw": te[col], "Platt (fitted on H1 2025)": M.platt(va[col], va.upheld)(te[col]),
+            "prior shift (last 3 months)": M.prior_shift(te[col], base_tr, M.recent_rate(te.month, pop))}
+fig, ax = plt.subplots(figsize=(6, 5.5))
+for name, p in versions.items():
+    c = M.calibration_table(te.upheld.values, np.asarray(p))
+    ax.plot(c.predicted, c.observed, "o-", label=name)
+ax.plot([0, 0.7], [0, 0.7], "k--", lw=0.8); ax.set_xlabel("predicted uphold probability (decile mean)")
+ax.set_ylabel("observed uphold rate"); ax.legend(); ax.set_title(f"Calibration on the test period: {best}")
+plt.tight_layout(); plt.savefig(FIG / "calibration.png", dpi=120); plt.show()
+"""),
+    md("""
+The raw model expects the 2022-2024 uphold rate (35%), but the test period runs at 21%, so every decile is
+over-predicted. Platt scaling fitted on H1 2025 corrects only part of this, because the rate kept falling after
+June 2025. The **prior-shift correction** keeps the model's ranking and replaces the training uphold rate with the
+Ombudsman's own published rate for the previous three months, which a firm would know at the time. It needs no new
+labels from the firm and brings the predictions in line with what happened.
+"""),
+    md("## 3. Does the ranking hold month by month?"),
+    code("""
+keep = [c for c in ["tfidf", "intake_facts", "ft_all-MiniLM-L6-v2", "ensemble_tfidf_ft"] if c in preds]
+keep = list(dict.fromkeys([col] + keep))
+from sklearn.metrics import roc_auc_score
+q = te.assign(q=pd.PeriodIndex(te.month, freq="M").asfreq("Q").astype(str))
+mon = q.groupby("q").apply(lambda g: pd.Series({nice(c): roc_auc_score(g.upheld, g[c]) for c in keep} |
+                                               {"decisions": len(g), "upheld": g.upheld.mean()}))
+mon.round(3)
+"""),
+    md("## 4. Who gets flagged"),
+    code("""
+p = versions["prior shift (last 3 months)"]
+dec = pd.qcut(pd.Series(np.asarray(p)).rank(method="first"), 10, labels=range(1, 11))
+lift = te.assign(decile=dec.values).groupby("decile", observed=True).upheld.agg(["mean", "size"])
+ax = lift["mean"].plot.bar(figsize=(8, 3.5), color="C0")
+ax.axhline(te.upheld.mean(), color="k", ls="--", lw=1, label="test uphold rate")
+ax.set_xlabel("score decile (10 = most likely to be upheld)"); ax.set_ylabel("share upheld"); ax.legend()
+plt.title(best); plt.tight_layout(); plt.savefig(FIG / "lift.png", dpi=120); plt.show()
+lift.round(3).T
+"""),
+    md("## 5. What the TF-IDF model has learnt"),
+    code("""
+terms = pd.read_csv(T / "tfidf_terms.csv", index_col=0)["coef"]
+print("Pointing to NOT upheld:", ", ".join(terms.nsmallest(30).index))
+print()
+print("Pointing to upheld:    ", ", ".join(terms.nlargest(30).index))
+"""),
+    md("""
+Many strong terms are **firm and lender names**, on both sides, and **complaint types** ("irresponsibly lent", "the car" towards upheld; "scam", "timeshare" towards not
+upheld). That is real signal at intake, but it also means a text model partly learns which firm and which product,
+which the intake-facts model already knows.
+"""),
+    md("## 6. The transformer: what fine-tuning did, and why TF-IDF still wins"),
+    code("""
+h = pd.read_csv(T / "finetune_history_all-MiniLM-L6-v2.csv")
+h.assign(minutes=(h.seconds / 60).round(0)).drop(columns="seconds").round(4)
+"""),
+    code("""
+ft, tf = "ft_all-MiniLM-L6-v2", "tfidf"
+print(f"rank correlation of TF-IDF and fine-tuned scores on the test period: "
+      f"{te[[ft, tf]].rank().corr().iloc[0, 1]:.2f}")
+both = te.assign(tf_top=te[tf].rank(pct=True) > 0.8, ft_top=te[ft].rank(pct=True) > 0.8)
+pd.crosstab(both.tf_top, both.ft_top, values=both.upheld, aggfunc="mean").round(3).rename_axis(
+    index="TF-IDF top 20%", columns="fine-tuned top 20%")
+"""),
+    md("""
+**Result: the fine-tuned transformer does not beat TF-IDF here.** It improves on the frozen embeddings (validation
+AUC about 0.59 against 0.57-0.59, test 0.62 against 0.58-0.59), but TF-IDF + logistic regression is better on both
+periods (0.66 validation, 0.64 test), and averaging the two adds nothing.
+
+Why, and what it means:
+
+* **The signal is weak and lexical.** Much of what predicts the outcome at intake is *which* lender and *which* kind of
+  complaint: names and phrases that TF-IDF picks up directly, including rare ones the transformer's 256-token window
+  may cut off.
+* **Training was small for a transformer:** about 6,800 labelled complaints, a 22M-parameter general-purpose sentence
+  encoder, three epochs on a CPU (about 18 minutes an epoch). Training loss kept falling while validation AUC barely
+  moved, so more epochs would mostly overfit.
+* **The two models agree only moderately** (rank correlation 0.65). Where both put a complaint in their top 20%, 45% are
+  upheld, against 29% for complaints only TF-IDF flags. Agreement is a useful confidence signal for a case handler,
+  but averaging the two scores does not raise AUC.
+
+Ways to close the gap, beyond this project's CPU budget: a domain model (legal or financial BERT), longer inputs, and
+many more labels (about 90,000 banking decisions were published in this period alone). The honest conclusion for a
+complaints team is that a **well-built TF-IDF model is the right production choice today**, with the transformer
+kept for what it is good at: finding similar past decisions (part 3).
+"""),
+]
+
+
 # ----------------------------------------------------------------------------- 03
 N03 = [
     md("""
@@ -304,7 +463,7 @@ anything.
 """),
 ]
 
-BOOKS = {"01": ("01_data_and_leakage.ipynb", N01), "03": ("03_root_causes_and_vulnerability.ipynb", N03)}
+BOOKS = {"01": ("01_data_and_leakage.ipynb", N01), "02": ("02_models_and_calibration.ipynb", N02), "03": ("03_root_causes_and_vulnerability.ipynb", N03)}
 
 if __name__ == "__main__":
     which = sys.argv[1:] or list(BOOKS)

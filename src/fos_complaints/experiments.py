@@ -100,5 +100,14 @@ def benchmark(models=None) -> pd.DataFrame:
     return out
 
 
+
+def add_ensemble(cols: list[str], name: str = "ensemble") -> None:
+    """Average of the models' logits (no fitting, so nothing is tuned on the test period)."""
+    from .modeling import expit, logit
+    p = pd.read_parquet(M.TABLES / "predictions.parquet")
+    p[name] = expit(np.mean([logit(p[c]) for c in cols], axis=0))
+    p.to_parquet(M.TABLES / "predictions.parquet", index=False)
+
+
 if __name__ == "__main__":
     run()

@@ -15,8 +15,8 @@ This project uses those decisions to build the kind of tool a bank's complaints 
 3. **Similar past decisions.** Semantic search over past decisions, so a case handler can see how the
    Ombudsman decided comparable complaints.
 
-> **Status: in progress.** Part 1 (data collection, the leakage-safe text pipeline and data analysis) is here.
-> Part 2 (models) and part 3 (similar-decision search and dashboard) follow.
+> **Status: in progress.** Part 1 (data and the leakage-safe text pipeline) and part 2 (models, drift recalibration,
+> root causes) are here. Part 3 (similar-decision search and dashboard) follows.
 
 ![Uphold rate by month](outputs/figures/uphold_rate_by_month.png)
 
@@ -33,6 +33,36 @@ This project uses those decisions to build the kind of tool a bank's complaints 
   provisional decision are upheld twice as often (55%), which is why that flag is not used as an input.
 
 Details: [data notebook](notebooks/01_data_and_leakage.ipynb) and [data card](docs/data_card.md).
+
+## Models (part 2)
+
+Trained on 2022-2024, settings chosen on January-June 2025, scored once on July 2025 to September 2026 (2,900
+decisions, 21.4% upheld). Test figures are after the drift correction described below.
+
+| Model | Valid AUC | Test AUC | Upheld in top 10% |
+|---|---|---|---|
+| Base rate | 0.50 | 0.52 | 25% |
+| Intake facts: product, firm, complaint theme, representative, vulnerability cues | 0.58 | 0.60 | 33% |
+| MiniLM-L6 frozen embeddings + logistic (best of three long-text strategies) | 0.59 | 0.58 | 35% |
+| MiniLM-L6 fine-tuned (CPU, 3 epochs) | 0.59 | 0.62 | 39% |
+| Ensemble: TF-IDF + fine-tuned MiniLM | 0.63 | 0.64 | 41% |
+| **TF-IDF + logistic regression** | **0.66** | **0.64** | **42%** |
+
+![Benchmark](outputs/figures/benchmark.png)
+
+* **TF-IDF beats the transformer.** Fine-tuning improves on frozen embeddings, but the signal at intake is weak and
+  largely lexical (which lender, which kind of complaint), and 6,800 labels and a small CPU-trained encoder are not
+  enough to overtake a well-tuned linear model. Where both models put a complaint in their top 20%, 45% are upheld.
+* **Recalibrating for drift without new labels.** The raw model expects the 2022-2024 uphold rate and predicts 32% on
+  average against 21% observed. Platt scaling on H1 2025 barely helps because the rate kept falling. A **prior-shift
+  correction** that swaps in the Ombudsman's own published uphold rate for the previous three months keeps the ranking
+  and brings the mean prediction to 21.6% (Brier score 0.176 to 0.161).
+* **The fall in uphold rates is within each complaint type, not a change of mix** (notebook 03): at 2022-2024 rates
+  the 2025-26 mix would still give 35%. The sharpest falls are irresponsible lending (45% to 19%), Section 75 and
+  chargeback (28% to 11%) and scams (33% to 19%).
+
+Details: [models notebook](notebooks/02_models_and_calibration.ipynb) and
+[root causes and vulnerability](notebooks/03_root_causes_and_vulnerability.ipynb).
 
 ## Data
 
@@ -53,9 +83,11 @@ decision are never used as input. They are used only to check the published outc
 ## Repository
 
 ```
-src/fos_complaints/   collect (listing + PDF text), parse (sections, leakage filter), dataset (modelling table)
+src/fos_complaints/   collect (listing + PDF text), parse (sections, leakage filter), dataset (modelling table),
+                      themes (root causes, vulnerability), modeling (metrics, drift recalibration),
+                      experiments (baselines, benchmark), transformer (MiniLM embeddings and fine-tuning)
 scripts/              collect.py entry point, notebook builder
-notebooks/            01 data, representativeness, drift and the leakage check
+notebooks/            01 data and the leakage check, 02 models and calibration, 03 root causes and vulnerability
 docs/                 data card
 outputs/              tables (population counts, data quality, leakage check) and figures
 tests/                unit tests on synthetic decisions and a saved listing page
@@ -67,5 +99,11 @@ tests/                unit tests on synthetic decisions and a saved listing page
 pip install -r requirements.txt
 python scripts/collect.py --start 2022-01 --end 2026-09 --per-month 200   # ~11,000 decisions, about an hour
 PYTHONPATH=src python -m fos_complaints.dataset                            # parse and build the table
+PYTHONPATH=src python -m fos_complaints.experiments                        # baselines and benchmark
+
+# transformer: pip install -r requirements-transformer.txt, then download the encoder
+python -c "from huggingface_hub import snapshot_download as d; d('sentence-transformers/all-MiniLM-L6-v2', local_dir='models/all-MiniLM-L6-v2')"
+PYTHONPATH=src python -m fos_complaints.transformer embed    --model models/all-MiniLM-L6-v2
+PYTHONPATH=src python -m fos_complaints.transformer finetune --model models/all-MiniLM-L6-v2 --epochs 3   # ~1 h on CPU
 pytest -q
 ```
