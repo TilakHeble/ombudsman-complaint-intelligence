@@ -1,0 +1,5 @@
+# transformer models (part 2); CPU is enough for MiniLM
+-r requirements.txt
+torch>=2.3
+transformers>=4.44
+safetensors>=0.4

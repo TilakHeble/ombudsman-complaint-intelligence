@@ -213,7 +213,98 @@ recalibration for the falling uphold rate.
 """),
 ]
 
-BOOKS = {"01": ("01_data_and_leakage.ipynb", N01)}
+
+# ----------------------------------------------------------------------------- 03
+N03 = [
+    md("""
+# 03. What are people complaining about, and has the Ombudsman changed?
+
+A complaints team needs more than a score: it needs to know **what** complaints are about (root causes), **which
+customers may be vulnerable** (the FCA's Consumer Duty requires firms to identify and support them), and **where
+outcomes are moving**.
+
+Themes and vulnerability cues come from transparent keyword rules (`src/fos_complaints/themes.py`), matched on the
+complaint section first and then on the leakage-safe facts. They are descriptive labels, not model targets.
+"""),
+    SETUP,
+    code("""
+from fos_complaints import modeling as M
+tr, va, te = M.load()
+d = pd.concat([tr, va, te], ignore_index=True)
+d["period"] = d.split.map({"train": "2022-24", "valid": "H1 2025", "test": "Jul 2025-Sep 2026"})
+periods = ["2022-24", "H1 2025", "Jul 2025-Sep 2026"]
+print(f"themed: {(d.theme != 'Other').mean():.1%} of decisions")
+"""),
+    md("## 1. Root causes"),
+    code("""
+share = pd.crosstab(d.theme, d.period, normalize="columns")[periods]
+rate = d.pivot_table(index="theme", columns="period", values="upheld", aggfunc="mean")[periods]
+tab = share.add_suffix(" share").join(rate.add_suffix(" upheld")).sort_values("2022-24 share", ascending=False)
+tab.round(3).to_csv(T / "themes_by_period.csv")
+tab.style.format("{:.0%}")
+"""),
+    code("""
+order = tab.index[::-1]
+fig, ax = plt.subplots(1, 2, figsize=(14, 6), sharey=True)
+y = np.arange(len(order))
+for k, (pr, c) in enumerate(zip(periods, ["C0", "C1", "C2"])):
+    ax[0].barh(y + (k - 1) * 0.27, share.loc[order, pr], height=0.27, color=c, label=pr)
+    ax[1].barh(y + (k - 1) * 0.27, rate.loc[order, pr], height=0.27, color=c, label=pr)
+ax[0].set_yticks(y, order); ax[0].set_title("Share of decisions"); ax[1].set_title("Share upheld")
+ax[0].xaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:.0%}"))
+ax[1].xaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:.0%}"))
+ax[1].legend(loc="lower right"); plt.tight_layout(); plt.savefig(FIG / "themes.png", dpi=120); plt.show()
+"""),
+    md("""
+* **Scams** grew from about one decision in seven in 2022-2024 to about a quarter from 2025, and are now the largest
+  theme. The rules changed in this period too: mandatory reimbursement for most authorised push payment scams started
+  in October 2024.
+* **Irresponsible lending** is close behind; car finance and Section 75 / chargeback have both grown.
+* **Uphold rates fell in almost every theme**, most sharply for irresponsible lending (45% to 19%), Section 75 and
+  chargeback (28% to 11%) and scams (33% to 19%). Mortgages changed least (34% to 30%).
+"""),
+    md("## 2. Is the fall in uphold rates just a change in what people complain about?"),
+    code("""
+base = d[d.split == "train"].groupby("theme").upheld.mean()
+rows = []
+for pr in periods:
+    g = d[d.period == pr]
+    mix = g.theme.value_counts(normalize=True)
+    rows.append({"period": pr, "actual upheld": g.upheld.mean(),
+                 "expected from theme mix at 2022-24 rates": (mix * base.reindex(mix.index)).sum()})
+mixcheck = pd.DataFrame(rows).set_index("period")
+mixcheck.round(3).to_csv(T / "drift_mix_check.csv")
+mixcheck.style.format("{:.1%}")
+"""),
+    md("""
+**No.** If each theme had kept its 2022-2024 uphold rate, the change in theme mix alone would leave the overall rate
+almost unchanged. The fall happens *within* themes: the Ombudsman is upholding fewer complaints of the same kind.
+For a model this is **concept drift in the base rate**, which is why part 2 tests recalibration rather than
+assuming yesterday's rate.
+"""),
+    md("## 3. Vulnerability"),
+    code("""
+v = d.assign(vul=d.vulnerability.str.split("; ")).explode("vul")
+v = v[v.vul != ""]
+vt = v.groupby("vul").upheld.agg(decisions="size", upheld="mean").sort_values("decisions", ascending=False)
+print(f"decisions with at least one vulnerability cue: {d.vulnerable.mean():.1%}")
+vt.loc["(no cue)"] = [int((~d.vulnerable).sum()), d.loc[~d.vulnerable, "upheld"].mean()]
+vt.round(3).to_csv(T / "vulnerability.csv")
+vt.style.format({"upheld": "{:.0%}"})
+"""),
+    md("""
+About one complaint in seven mentions a vulnerability cue, most often **financial difficulty**, then mental
+health, gambling, physical health and bereavement. Complaints mentioning physical or mental health are upheld a
+little more often than those with no cue (37% and 36% against 31%), and complaints that mention gambling less often
+(25%). The groups are small, so these differences are indicative only.
+
+Keyword cues miss vulnerability that is described indirectly and can fire on a passing mention, so these figures
+are indicative. In the dashboard (part 3) they are used to **flag** complaints for a human to review, not to decide
+anything.
+"""),
+]
+
+BOOKS = {"01": ("01_data_and_leakage.ipynb", N01), "03": ("03_root_causes_and_vulnerability.ipynb", N03)}
 
 if __name__ == "__main__":
     which = sys.argv[1:] or list(BOOKS)
