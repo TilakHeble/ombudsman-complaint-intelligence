@@ -463,7 +463,61 @@ anything.
 """),
 ]
 
-BOOKS = {"01": ("01_data_and_leakage.ipynb", N01), "02": ("02_models_and_calibration.ipynb", N02), "03": ("03_root_causes_and_vulnerability.ipynb", N03)}
+# ----------------------------------------------------------------------------- 04
+N04 = [
+    md("""
+# 04. Similar past decisions
+
+A score says *how likely*; a case handler also wants to know *why*, and the best evidence is how the Ombudsman
+decided comparable complaints. This notebook compares four ways of finding the most similar **earlier** decisions to a
+new complaint, using only the leakage-safe complaint text (`src/fos_complaints/search.py`):
+
+* **TF-IDF** cosine similarity, **BM25** (the classic search-engine score),
+* **MiniLM** sentence embeddings (the same encoder as part 2, averaged over 256-token chunks),
+* **hybrid**: reciprocal-rank fusion of TF-IDF and MiniLM.
+
+Each of the 2,900 test complaints (July 2025 to September 2026) searches the 7,902 decisions from 2022 to June 2025.
+There are no human relevance judgements, so the proxies are: are the top 10 about the same root-cause theme, the same
+product and the same firm, and do the outcomes of the 25 nearest past decisions predict this complaint's outcome?
+"""),
+    SETUP,
+    code("""
+ev = pd.read_csv(T / "retrieval_eval.csv")
+ev.set_index("method").style.format("{:.3f}")
+"""),
+    md("""
+* **All four methods find relevant precedents:** about 9 of the top 10 are the same product and 6-7 the same
+  root-cause theme, against about 1 in 10 by chance.
+* **The embeddings find the same firm far more often** than BM25 (58% against 27%): they pick up how a firm's
+  complaints are described, not only the words. **BM25 is best on theme**, because it rewards the rare words that name
+  the problem ("chargeback", "Cifas").
+* **The hybrid takes the best of both** (highest product and firm match, theme close to the best).
+* **The neighbours' outcomes are as predictive as the classifier.** The share upheld among the 25 nearest past
+  decisions scores an AUC of about 0.64 on the test period, the same as the TF-IDF model in part 2. Retrieval is
+  therefore not just an explanation: it is an independent, transparent estimate that a case handler can read case by
+  case.
+
+The dashboard uses the hybrid for precomputed neighbours of every decision, and TF-IDF for pasted text (so it runs
+without a transformer on a small server).
+"""),
+    md("## A worked example"),
+    code("""
+dec = pd.read_parquet(ROOT / "app/data/decisions.parquet").set_index("drn")
+nb = pd.read_parquet(ROOT / "app/data/neighbours.parquet")
+ex = dec[(dec.split == "test") & (dec.theme == "Irresponsible lending")].index[3]
+r = dec.loc[ex]
+print(ex, "|", r.date, "|", r.firm, "|", "upheld" if r.upheld else "not upheld")
+print("\\nCOMPLAINT:", r.complaint)
+n = nb[nb.drn == ex].set_index("neighbour").join(dec)
+print(f"\\n{int(n.upheld.sum())} of {len(n)} most similar earlier decisions were upheld")
+pd.set_option("display.max_colwidth", 170)
+n[["date", "firm", "theme", "upheld", "similarity", "reasoning"]].assign(
+    reasoning=lambda x: x.reasoning.str.slice(0, 160) + "...").round(2)
+"""),
+]
+
+BOOKS = {"01": ("01_data_and_leakage.ipynb", N01), "02": ("02_models_and_calibration.ipynb", N02), "03": ("03_root_causes_and_vulnerability.ipynb", N03),
+         "04": ("04_similar_decisions.ipynb", N04)}
 
 if __name__ == "__main__":
     which = sys.argv[1:] or list(BOOKS)

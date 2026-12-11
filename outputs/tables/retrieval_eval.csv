@@ -1,0 +1,6 @@
+method,same theme @10,same product @10,same firm @10,kNN outcome AUC (k=25)
+tfidf,0.661,0.925,0.496,0.633
+bm25,0.7,0.896,0.273,0.642
+minilm,0.597,0.897,0.582,0.617
+hybrid,0.659,0.931,0.628,0.641
+random,0.108,0.468,0.026,0.5

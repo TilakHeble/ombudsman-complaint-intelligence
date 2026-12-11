@@ -15,12 +15,12 @@ This project uses those decisions to build the kind of tool a bank's complaints 
 3. **Similar past decisions.** Semantic search over past decisions, so a case handler can see how the
    Ombudsman decided comparable complaints.
 
-> **Status: in progress.** Part 1 (data and the leakage-safe text pipeline) and part 2 (models, drift recalibration,
-> root causes) are here. Part 3 (similar-decision search and dashboard) follows.
+**[Executive summary](docs/executive_summary.md)** · [data card](docs/data_card.md) · [model card](docs/model_card.md) ·
+dashboard: `streamlit run app/streamlit_app.py`
 
 ![Uphold rate by month](outputs/figures/uphold_rate_by_month.png)
 
-## First findings (part 1)
+## Data findings
 
 * **10,802 decisions** from a population of 90,378 banking, credit and mortgage decisions (January 2022 to September 2026).
   The monthly sample tracks the population's uphold rate within sampling error.
@@ -34,7 +34,7 @@ This project uses those decisions to build the kind of tool a bank's complaints 
 
 Details: [data notebook](notebooks/01_data_and_leakage.ipynb) and [data card](docs/data_card.md).
 
-## Models (part 2)
+## Models
 
 Trained on 2022-2024, settings chosen on January-June 2025, scored once on July 2025 to September 2026 (2,900
 decisions, 21.4% upheld). Test figures are after the drift correction described below.
@@ -64,6 +64,39 @@ decisions, 21.4% upheld). Test figures are after the drift correction described 
 Details: [models notebook](notebooks/02_models_and_calibration.ipynb) and
 [root causes and vulnerability](notebooks/03_root_causes_and_vulnerability.ipynb).
 
+## Similar past decisions
+
+Each test complaint searches the 7,902 earlier decisions with four methods. Without human relevance labels, they are
+scored on proxies a case handler cares about:
+
+| Method | Same theme in top 10 | Same product | Same firm | Outcome of 25 nearest predicts this one (AUC) |
+|---|---|---|---|---|
+| random | 11% | 47% | 3% | 0.50 |
+| TF-IDF | 66% | 93% | 50% | 0.63 |
+| BM25 | 70% | 90% | 27% | 0.64 |
+| MiniLM embeddings | 60% | 90% | 58% | 0.62 |
+| **Hybrid (TF-IDF + MiniLM, reciprocal-rank fusion)** | **66%** | **93%** | **63%** | **0.64** |
+
+* The share upheld among the nearest past decisions is **as predictive as the classifier** (0.64 AUC), and a case
+  handler can read every one of them.
+* The embeddings match the same firm far more often than word-based search; BM25 is best on the root-cause theme.
+  The hybrid combines both and is what the dashboard uses.
+
+Details: [similar decisions notebook](notebooks/04_similar_decisions.ipynb).
+
+## Dashboard
+
+`streamlit run app/streamlit_app.py`
+
+* **Score a complaint:** paste a complaint (or pick a real 2025-26 one) to get the recalibrated chance of it being
+  upheld, its root-cause theme, vulnerability cues, the words driving the score, and the most similar earlier
+  decisions with the opening of the ombudsman's reasoning and a link to the full decision.
+* **Explore past decisions:** filter by theme, product, firm, outcome or keyword, and see each decision's nearest
+  precedents.
+* **Trends and root causes** and **model performance**, including the leakage check and the search evaluation.
+
+The app loads precomputed tables and a small TF-IDF model, with no transformer at runtime, so it runs on a free server.
+
 ## Data
 
 * **Source:** [Financial Ombudsman Service decisions database](https://www.financial-ombudsman.org.uk/businesses/resolving-complaint/ombudsman-decisions).
@@ -85,10 +118,13 @@ decision are never used as input. They are used only to check the published outc
 ```
 src/fos_complaints/   collect (listing + PDF text), parse (sections, leakage filter), dataset (modelling table),
                       themes (root causes, vulnerability), modeling (metrics, drift recalibration),
-                      experiments (baselines, benchmark), transformer (MiniLM embeddings and fine-tuning)
+                      experiments (baselines, benchmark), transformer (MiniLM embeddings and fine-tuning),
+                      search (similar-decision search, evaluation, dashboard data)
+app/                  Streamlit dashboard and its data (decision excerpts, precomputed neighbours)
 scripts/              collect.py entry point, notebook builder
-notebooks/            01 data and the leakage check, 02 models and calibration, 03 root causes and vulnerability
-docs/                 data card
+notebooks/            01 data and the leakage check, 02 models and calibration, 03 root causes and vulnerability,
+                      04 similar past decisions
+docs/                 executive summary, data card, model card
 outputs/              tables (population counts, data quality, leakage check) and figures
 tests/                unit tests on synthetic decisions and a saved listing page
 ```
@@ -105,5 +141,8 @@ PYTHONPATH=src python -m fos_complaints.experiments                        # bas
 python -c "from huggingface_hub import snapshot_download as d; d('sentence-transformers/all-MiniLM-L6-v2', local_dir='models/all-MiniLM-L6-v2')"
 PYTHONPATH=src python -m fos_complaints.transformer embed    --model models/all-MiniLM-L6-v2
 PYTHONPATH=src python -m fos_complaints.transformer finetune --model models/all-MiniLM-L6-v2 --epochs 3   # ~1 h on CPU
+PYTHONPATH=src python -m fos_complaints.search                             # search evaluation and dashboard data
+python scripts/build_notebooks.py                                          # execute all notebooks
+streamlit run app/streamlit_app.py
 pytest -q
 ```
