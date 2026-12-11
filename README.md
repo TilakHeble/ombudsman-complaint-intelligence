@@ -15,8 +15,8 @@ This project uses those decisions to build the kind of tool a bank's complaints 
 3. **Similar past decisions.** Semantic search over past decisions, so a case handler can see how the
    Ombudsman decided comparable complaints.
 
-**[Executive summary](docs/executive_summary.md)** · [data card](docs/data_card.md) · [model card](docs/model_card.md) ·
-dashboard: `streamlit run app/streamlit_app.py`
+**[Live dashboard](https://ombudsman-complaint-intelligence.streamlit.app/)** ·
+[executive summary](docs/executive_summary.md) · [data card](docs/data_card.md) · [model card](docs/model_card.md)
 
 ![Uphold rate by month](outputs/figures/uphold_rate_by_month.png)
 
@@ -86,7 +86,8 @@ Details: [similar decisions notebook](notebooks/04_similar_decisions.ipynb).
 
 ## Dashboard
 
-`streamlit run app/streamlit_app.py`
+**Live: [ombudsman-complaint-intelligence.streamlit.app](https://ombudsman-complaint-intelligence.streamlit.app/)**
+(or locally: `streamlit run app/streamlit_app.py`)
 
 * **Score a complaint:** paste a complaint (or pick a real 2025-26 one) to get the recalibrated chance of it being
   upheld, its root-cause theme, vulnerability cues, the words driving the score, and the most similar earlier

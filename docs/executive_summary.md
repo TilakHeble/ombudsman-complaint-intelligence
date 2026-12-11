@@ -1,6 +1,7 @@
 # Will the Ombudsman uphold this complaint?
 
-*Executive summary. Details in the [data card](data_card.md), [model card](model_card.md) and the four notebooks.*
+*Executive summary. [Live dashboard](https://ombudsman-complaint-intelligence.streamlit.app/). Details in the
+[data card](data_card.md), [model card](model_card.md) and the four notebooks.*
 
 ## The question
 
